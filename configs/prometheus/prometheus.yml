@@ -1,0 +1,94 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['localhost:9093']
+
+rule_files:
+  - "/etc/prometheus/rules/*.yml"
+
+scrape_configs:
+
+  # ── Prometheus self-monitoring ──────────────────────────────────────
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ── VM Targets ──────────────────────────────────────────────────────
+
+  # Windows EC2 — replace with actual private IP
+  - job_name: 'windows-ec2'
+    static_configs:
+      - targets: ['<WINDOWS-EC2-PRIVATE-IP>:9182']
+        labels:
+          instance: 'windows-ec2'
+          os: 'windows'
+          env: 'vm'
+
+  # Ubuntu laptop — via SSH reverse tunnel (port 9101 on EC2 → laptop :9100)
+  - job_name: 'ubuntu-laptop'
+    static_configs:
+      - targets: ['localhost:9101']
+        labels:
+          instance: 'ubuntu-laptop'
+          os: 'linux'
+          env: 'vm'
+
+  # ── MicroK8s (On-Prem K8s) — via SSH tunnel ─────────────────────────
+
+  - job_name: 'microk8s-node-exporter'
+    static_configs:
+      - targets: ['localhost:9101']
+        labels:
+          cluster: 'microk8s'
+          env: 'onprem'
+
+  - job_name: 'microk8s-kube-state-metrics'
+    static_configs:
+      - targets: ['localhost:9102']
+        labels:
+          cluster: 'microk8s'
+          env: 'onprem'
+
+  # ── EKS (Cloud K8s) — direct VPC private IP scraping ────────────────
+
+  - job_name: 'eks-node-exporter'
+    static_configs:
+      - targets:
+          - '<EKS-NODE-1-PRIVATE-IP>:31900'
+          - '<EKS-NODE-2-PRIVATE-IP>:31900'
+        labels:
+          cluster: 'eks-prod'
+          env: 'cloud'
+
+  - job_name: 'eks-kube-state-metrics'
+    static_configs:
+      - targets:
+          - '<EKS-NODE-1-PRIVATE-IP>:31800'
+        labels:
+          cluster: 'eks-prod'
+          env: 'cloud'
+
+  # ── EKS cAdvisor — container metrics via kubelet (HTTPS + RBAC) ──────
+  - job_name: 'eks-cadvisor'
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/eks-ca.crt
+      insecure_skip_verify: true
+    bearer_token_file: /etc/prometheus/eks-token
+    kubernetes_sd_configs:
+      - role: node
+        api_server: https://<EKS-API-ENDPOINT>
+        tls_config:
+          ca_file: /etc/prometheus/eks-ca.crt
+        bearer_token_file: /etc/prometheus/eks-token
+    relabel_configs:
+      - target_label: __metrics_path__
+        replacement: /metrics/cadvisor
+      - action: labelmap
+        regex: __meta_kubernetes_node_label_(.+)
+      - target_label: cluster
+        replacement: eks-prod
